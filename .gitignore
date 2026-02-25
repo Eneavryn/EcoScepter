@@ -3,3 +3,6 @@ data/
 
 # Pycache
 scripts/__pycache__/
+
+# vscode cache
+.vscode/
