@@ -5,6 +5,8 @@ import numpy as np
 import pandas as pd
 import re
 import tempfile
+import io
+from PIL import Image
 import matplotlib.pyplot as plt
 import plotly.express as px
 import plotly.graph_objects as go
@@ -155,16 +157,20 @@ with tab_analysis:
                 st.write("Optimizing threshold logic...")
                 auto_thr = auto_tune_assessment_thresholds(res["ndvi"], res["mndwi"])
                 
-                st.session_state["analysis_result"] = {"arr": arr, "bounds": meta_run.get("bounds_wgs84"), **res, "auto_stats": auto_thr}
+                st.session_state["analysis_result"] = {"arr": arr, "bounds": meta_run.get("bounds_wgs84"), "meta": meta_run, **res, "auto_stats": auto_thr}
                 st.session_state["an_cache_key"] = selected_file
                 status.update(label="Analysis Complete", state="complete", expanded=False)
         
         if "analysis_result" in st.session_state:
             st.divider()
+            
+            # --- NEW: Quick Analytics Indicator ---
+            mean_ndvi = np.nanmean(st.session_state["analysis_result"]["ndvi"])
+            st.metric("Mean Area NDVI", f"{mean_ndvi:.3f}", help="Overall vegetation health index for this scene.")
+            
             st.markdown("#### VISUALIZATION")
             layer_mode = st.radio("Layer Mode", ["CLASSIFICATION", "TRUE COLOR (RGB)", "NDVI (VEGETATION)", "MNDWI (WATER)", "NDBI (CLEARINGS)"], label_visibility="collapsed")
             
-            # --- UPDATE: ALWAYS VISIBLE (Removed 'if layer_mode == ...' check) ---
             with st.expander(":: CLASSIFICATION LOGIC", expanded=True):
                 ar = st.session_state["analysis_result"]
                 tuning_mode = st.radio("Method", ["EXPLICIT (PHYSICAL)", "ADAPTIVE (OTSU)", "MANUAL"], label_visibility="collapsed")
@@ -183,9 +189,12 @@ with tab_analysis:
                 b_val = st.slider("Brightness", 0.1, 3.0, 1.0, 0.1, key="an_bright")
                 c_val = st.slider("Contrast", 0.1, 3.0, 1.0, 0.1, key="an_cont")
 
+            # --- NEW: Scene Metadata Panel ---
+            with st.expander(":: SCENE METADATA", expanded=False):
+                st.json(st.session_state["analysis_result"].get("meta", {}))
+
     with col_view:
         if "analysis_result" in st.session_state:
-            # FIX 1: CLEAR ALL STATE
             plt.close('all')
             plt.clf()
             
@@ -210,7 +219,6 @@ with tab_analysis:
                 caption = "NDBI (URBAN/BAREN)"
                 legend_slot.empty()
             elif layer_mode == "CLASSIFICATION":
-                # Fallback safety (though now usually redundant since controls are always active)
                 if 't_water' not in locals(): 
                     t_water, t_clear, t_vlow, t_vhigh = REFERENCE_THRESHOLDS.values()
 
@@ -225,12 +233,10 @@ with tab_analysis:
                 display_img = sanitize_image(overlay)
                 caption = "LAND COVER CLASSIFICATION"
                 
-                # FIX 2: EXPLICIT LEGEND
                 legend_slot.markdown("""<div class="legend-box"><div class="l-item"><div class="l-swatch" style="background:#004dcc;"></div><span>WATER</span></div><div class="l-item"><div class="l-swatch" style="background:#998066;"></div><span>CLEARING/URBAN</span></div><div class="l-item"><div class="l-swatch" style="background:#aadd66;"></div><span>VEG (LOW)</span></div><div class="l-item"><div class="l-swatch" style="background:#228b22;"></div><span>VEG (HIGH)</span></div></div>""", unsafe_allow_html=True)
             else:
                  legend_slot.empty()
 
-            # FIX 3: DOUBLE CONTAINER SWAP
             slot_plot = st.empty()
             slot_img = st.empty()
             
@@ -405,28 +411,114 @@ with tab_change:
                 cd_slot_plot.empty()
                 cd_slot_img.image(sanitize_image(out_img), use_container_width=True, caption=f"CHANGE MAP | SENSITIVITY: {sens}")
 
-        # 4. CHART
-        if np.sum(deg_mask) > 0:
-            st.divider()
-            st.markdown("##### SPECTRAL PROFILING")
-            stack = cd["ndvi_stack"]
-            deg_profile = np.nanmean(stack[:, deg_mask], axis=1) 
-            stable_mask = cd["mask"] & (~deg_mask)
-            stable_profile = np.nanmean(stack[:, stable_mask], axis=1)
+            # --- NEW: Quick Image Download Button ---
+            img_pil = Image.fromarray((sanitize_image(out_img) * 255).astype(np.uint8))
+            buf = io.BytesIO()
+            img_pil.save(buf, format="PNG")
+            st.download_button(
+                label=":material/download: Download Change Map",
+                data=buf.getvalue(),
+                file_name="change_map.png",
+                mime="image/png"
+            )
 
-            df_trend = pd.DataFrame({
-                "Date": cd["dates"],
-                "Regression Zone": deg_profile,
-                "Stable Zone": stable_profile
-            })
-            
-            fig = px.line(df_trend, x="Date", y=["Regression Zone", "Stable Zone"], 
-                          color_discrete_map={"Regression Zone": "#ef4444", "Stable Zone": "#22c55e"})
-            fig.update_layout(plot_bgcolor="#18181b", paper_bgcolor="#18181b", font_color="#a1a1aa", 
-                              height=350, margin=dict(l=20, r=20, t=20, b=20), legend=dict(orientation="h", y=1.1, x=0))
-            st.plotly_chart(fig, use_container_width=True)
-        else:
-            st.info("No significant change detected to profile.")
+        # 4. CHART & HISTOGRAM
+        st.divider()
+        col_chart1, col_chart2 = st.columns(2)
+        
+        with col_chart1:
+            st.markdown("##### SPECTRAL PROFILING")
+            if np.sum(deg_mask) > 0:
+                stack = cd["ndvi_stack"]
+                deg_profile = np.nanmean(stack[:, deg_mask], axis=1) 
+                stable_mask = cd["mask"] & (~deg_mask)
+                stable_profile = np.nanmean(stack[:, stable_mask], axis=1)
+
+                df_trend = pd.DataFrame({
+                    "Date": cd["dates"],
+                    "Regression Zone": deg_profile,
+                    "Stable Zone": stable_profile
+                })
+                
+                fig_trend = px.line(df_trend, x="Date", y=["Regression Zone", "Stable Zone"], 
+                              color_discrete_map={"Regression Zone": "#ef4444", "Stable Zone": "#22c55e"})
+                fig_trend.update_layout(plot_bgcolor="#18181b", paper_bgcolor="#18181b", font_color="#a1a1aa", 
+                                  height=350, margin=dict(l=20, r=20, t=20, b=20), legend=dict(orientation="h", y=1.1, x=0))
+                st.plotly_chart(fig_trend, use_container_width=True)
+            else:
+                st.info("No significant change detected to profile.")
+                
+        # --- NEW: Change Histogram ---
+        with col_chart2:
+            st.markdown("##### CHANGE MAGNITUDE DISTRIBUTION")
+            valid_changes = cd["change_val"][cd["mask"]]
+            # Use subset to keep UI snappy
+            sample_changes = valid_changes[::10] if len(valid_changes) > 10000 else valid_changes
+            fig_hist = px.histogram(sample_changes, nbins=60, color_discrete_sequence=['teal'])
+            fig_hist.update_layout(plot_bgcolor="#18181b", paper_bgcolor="#18181b", font_color="#a1a1aa", 
+                              height=350, margin=dict(l=20, r=20, t=20, b=20), showlegend=False, xaxis_title="Spectral Change")
+            st.plotly_chart(fig_hist, use_container_width=True)
+
+        # --- NEW: PDF REPORT GENERATOR ---
+        st.divider()
+        st.markdown("#### :material/summarize: REPORT EXPORT")
+        
+        c_rep1, c_rep2 = st.columns(2)
+        with c_rep1:
+            include_stats = st.checkbox("Include Executive Summary", True)
+            include_map = st.checkbox("Include Change Map", True)
+        with c_rep2:
+            include_hist = st.checkbox("Include Histogram", True)
+            include_meta = st.checkbox("Include Metadata", True)
+
+        if st.button("Generate PDF Report", type="primary"):
+            with st.spinner("Compiling PDF Report..."):
+                # Save visual assets to temp locations for FPDF
+                map_path = os.path.join(DATA_DIR, "temp_map.png")
+                img_pil.save(map_path)
+                
+                hist_path = os.path.join(DATA_DIR, "temp_hist.png")
+                # Using matplotlib to safely generate the static image for PDF injection
+                plt.figure(figsize=(6,4))
+                plt.hist(sample_changes, bins=60, color='teal')
+                plt.title("Change Magnitude Distribution")
+                plt.savefig(hist_path, bbox_inches='tight', dpi=150)
+                plt.close()
+
+                # Build dictionary of parameters
+                report_bytes = generate_change_report(
+                    stats={
+                        "p_loss": p_loss,
+                        "p_gain": p_gain,
+                        "net_change": p_gain - p_loss,
+                        "avg_loss_val": ext_stats["avg_loss_val"],
+                        "avg_gain_val": ext_stats["avg_gain_val"]
+                    },
+                    meta_info={
+                        "session_id": "0X8291A",
+                        "timeline": timeline_str,
+                        "file_count": len(subset_files),
+                        "sensitivity": sens,
+                        "brightness": map_b,
+                        "contrast": map_c,
+                        "clip": f"{cp_min}-{cp_max}%",
+                        "opacity": alpha
+                    },
+                    images={'map': map_path, 'hist': hist_path}, 
+                    selections={
+                        "include_stats": include_stats,
+                        "include_map": include_map,
+                        "include_hist": include_hist,
+                        "include_meta": include_meta
+                    }
+                )
+
+            st.download_button(
+                label=":material/download: Download PDF Report",
+                data=report_bytes,
+                file_name="ecoscepter_report.pdf",
+                mime="application/pdf"
+            )
 
 # ------------------------------------------------------------------------------
 # TAB 3: DOCS
