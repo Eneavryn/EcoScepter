@@ -120,7 +120,7 @@ def generate_change_report(
         """
         pdf.multi_cell(0, 5, meta_txt)
 
-    return bytes(pdf.output(dest='S'))
+    return pdf.output(dest='S').encode('latin-1')
 
     # Output to byte string (Already bytes in your version)
     return bytes(pdf.output(dest='S'))
