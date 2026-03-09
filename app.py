@@ -14,15 +14,15 @@ from datetime import datetime
 
 # Backend logic imports
 from scripts.change import compute_extended_stats, delta, composite_change_score, ndvi_slope
-from scripts.reporting import generate_change_report
+from scripts.reporting import generate_change_report, generate_assessment_report
 from scripts.io import read_bands, read_metadata
 from scripts.visualize import stretch, index_to_rgb, plot_with_grid 
 from scripts.indices import compute_ndvi, compute_mndwi, compute_ndbi
 from scripts.masking import valid_data_mask, water_mask_from_mndwi
 from scripts.thresholds import aggressiveness_to_threshold, apply_threshold
-from scripts.assessment import assess_vegetation, auto_tune_assessment_thresholds
+from scripts.assessment import assess_vegetation, auto_tune_assessment_thresholds, otsu_threshold
 from matplotlib import colormaps
-from scipy.ndimage import binary_opening
+from scipy.ndimage import binary_opening, binary_closing, median_filter
 
 # ==============================================================================
 # 1. CORE CONFIGURATION & THEME LOADER
@@ -75,12 +75,24 @@ def adjust_display(img: np.ndarray, brightness: float = 1.0, contrast: float = 1
     img = img * brightness
     return np.clip(img, 0.0, 1.0)
 
+def clean_mask(mask, size=2):
+    """Morphological cleaning to reduce speckle noise."""
+    m = binary_opening(mask, iterations=size)
+    m = binary_closing(m, iterations=size)
+    return m
+
 # ==============================================================================
-# 3. SIDEBAR: DATA INGESTION
+# 3. SIDEBAR: DATA INGESTION & METADATA
 # ==============================================================================
 with st.sidebar:
     st.markdown("## EcoScepter")
-    st.markdown('<div style="font-size: 0.75rem; color: #71717a; margin-top: -1rem; margin-bottom: 2rem;">V4.3 // PRO ANALYTICS</div>', unsafe_allow_html=True)
+    st.markdown('<div style="font-size: 0.75rem; color: var(--text-muted); margin-top: -1rem; margin-bottom: 2rem;">V5.0 // PRO ANALYTICS</div>', unsafe_allow_html=True)
+    
+    st.markdown("### :material/info: CONTEXTUAL METADATA")
+    loc_name = st.text_input("Location Name", key="loc_name", placeholder="e.g. Amazon Rainforest Sector 7")
+    loc_desc = st.text_area("Description", key="loc_desc", placeholder="Brief description of the monitoring site...")
+    
+    st.divider()
     
     st.markdown("### :material/cloud_upload: DATA IMPORT")
     uploaded_files = st.file_uploader("Drop Satellite Images Here", type=["tif", "tiff"], accept_multiple_files=True)
@@ -114,14 +126,14 @@ with st.sidebar:
         raw_files = sorted(raw_files, key=extract_date)
         st.markdown("### :material/analytics: STATUS")
         st.markdown(f"""
-        <div style="background: #18181b; padding: 1rem; border-radius: 8px; border: 1px solid #27272a;">
+        <div style="background: var(--bg-panel); padding: 1.25rem; border-radius: 6px; border: 1px solid var(--border-main);">
             <div style="display:flex; justify-content:space-between; align-items:baseline;">
-                <span style="font-size:0.8rem; color:#e4e4e7;">LOADED SCENES</span>
-                <span style="font-family:'JetBrains Mono'; font-size:1.2rem; color:#fafafa; font-weight:700;">{len(raw_files)}</span>
+                <span style="font-size:0.8rem; color:var(--text-muted); font-weight:600;">LOADED SCENES</span>
+                <span style="font-family:'JetBrains Mono'; font-size:1.25rem; color:var(--text-main); font-weight:700;">{len(raw_files)}</span>
             </div>
             <div style="margin-top:0.75rem; display:flex; gap:0.5rem; align-items:center;">
-                <div style="width:8px; height:8px; background:#22c55e; border-radius:50%; box-shadow: 0 0 8px #22c55e40;"></div>
-                <span style="font-size:0.7rem; font-weight:600; color:#22c55e; letter-spacing:0.05em;">SYSTEM READY</span>
+                <div style="width:8px; height:8px; background:var(--accent-primary); border-radius:50%; box-shadow: 0 0 8px var(--accent-primary);"></div>
+                <span style="font-size:0.7rem; font-weight:600; color:var(--accent-primary); letter-spacing:0.05em;">SYSTEM READY</span>
             </div>
         </div>
         """, unsafe_allow_html=True)
@@ -131,8 +143,17 @@ with st.sidebar:
 # ==============================================================================
 # 4. MAIN INTERFACE
 # ==============================================================================
-st.markdown(f"""<div class="header-bar"><div class="app-brand">Target Area Analysis</div><div class="session-tag">ID: 0X8291A</div></div>""", unsafe_allow_html=True)
+session_title = loc_name if loc_name else "Target Area Analysis"
+st.markdown(f"""<div class="header-bar"><div class="app-brand">{session_title}</div><div class="session-tag">ID: 0X8291A</div></div>""", unsafe_allow_html=True)
 tab_analysis, tab_change, tab_docs = st.tabs(["VEGETATION INDICES", "CHANGE DETECTION", "DOCUMENTATION"])
+
+# File Naming Logic
+safe_loc_name = re.sub(r'[^a-zA-Z0-9_]', '_', loc_name.strip()) if loc_name.strip() else ""
+report_prefix = f"ecoscepter_{safe_loc_name}" if safe_loc_name else "ecoscepter"
+
+# Locked Plotly Colors based on the new neutral KDE Breeze Dark Palette
+p_bg = "#31363b"
+p_text = "#eff0f1"
 
 # ------------------------------------------------------------------------------
 # TAB 1: SINGLE IMAGE ANALYSIS
@@ -164,32 +185,53 @@ with tab_analysis:
         if "analysis_result" in st.session_state:
             st.divider()
             
-            # --- NEW: Quick Analytics Indicator ---
             mean_ndvi = np.nanmean(st.session_state["analysis_result"]["ndvi"])
             st.metric("Mean Area NDVI", f"{mean_ndvi:.3f}", help="Overall vegetation health index for this scene.")
             
             st.markdown("#### VISUALIZATION")
-            layer_mode = st.radio("Layer Mode", ["CLASSIFICATION", "TRUE COLOR (RGB)", "NDVI (VEGETATION)", "MNDWI (WATER)", "NDBI (CLEARINGS)"], label_visibility="collapsed")
+            layer_mode = st.radio("Layer Mode", ["CLASSIFICATION", "ADVANCED CLASSIFICATION", "TRUE COLOR (RGB)", "NDVI (VEGETATION)", "MNDWI (WATER)", "NDBI (CLEARINGS)"], label_visibility="collapsed")
             
-            with st.expander(":: CLASSIFICATION LOGIC", expanded=True):
-                ar = st.session_state["analysis_result"]
-                tuning_mode = st.radio("Method", ["EXPLICIT (PHYSICAL)", "ADAPTIVE (OTSU)", "MANUAL"], label_visibility="collapsed")
-                if tuning_mode == "EXPLICIT (PHYSICAL)":
-                    t_water, t_clear, t_vlow, t_vhigh = REFERENCE_THRESHOLDS.values()
-                elif tuning_mode == "ADAPTIVE (OTSU)":
-                    stats = ar["auto_stats"]
-                    t_water, t_clear, t_vlow, t_vhigh = stats["water_t"], stats["clear_t"], stats["veg_low"], stats["veg_high"]
-                else:
-                    t_water = st.slider("Water", -1.0, 1.0, 0.0, 0.05, key="an_t_water")
-                    t_clear = st.slider("Barren", -1.0, 1.0, 0.6, 0.05, key="an_t_clear")
-                    t_vlow, t_vhigh = st.slider("Veg", -1.0, 1.0, (0.6, 0.9), 0.05, key="an_t_veg")
+            ar = st.session_state["analysis_result"]
+            
+            # Global variables for PDF report fallback
+            tuning_mode = "EXPLICIT (PHYSICAL)"
+            adv_tuning_mode = "EXPLICIT (PHYSICAL)"
+
+            if layer_mode == "CLASSIFICATION":
+                with st.expander(":: CLASSIFICATION LOGIC", expanded=True):
+                    tuning_mode = st.radio("Method", ["EXPLICIT (PHYSICAL)", "ADAPTIVE (OTSU)", "MANUAL"], label_visibility="collapsed")
+                    if tuning_mode == "EXPLICIT (PHYSICAL)":
+                        t_water, t_clear, t_vlow, t_vhigh = REFERENCE_THRESHOLDS.values()
+                    elif tuning_mode == "ADAPTIVE (OTSU)":
+                        stats = ar["auto_stats"]
+                        t_water, t_clear, t_vlow, t_vhigh = stats["water_t"], stats["clear_t"], stats["veg_low"], stats["veg_high"]
+                    else:
+                        t_water = st.slider("Water", -1.0, 1.0, 0.0, 0.05, key="an_t_water")
+                        t_clear = st.slider("Clear Land", -1.0, 1.0, 0.6, 0.05, key="an_t_clear")
+                        t_vlow, t_vhigh = st.slider("Veg", -1.0, 1.0, (0.6, 0.9), 0.05, key="an_t_veg")
+            
+            elif layer_mode == "ADVANCED CLASSIFICATION":
+                with st.expander(":: ADVANCED CLASSIFICATION LOGIC", expanded=True):
+                    adv_tuning_mode = st.radio("Advanced Method", ["EXPLICIT (PHYSICAL)", "ADAPTIVE (OTSU)", "MANUAL"], key="adv_tune", label_visibility="collapsed")
+                    if adv_tuning_mode == "EXPLICIT (PHYSICAL)":
+                        adv_t_water, adv_t_vlow, adv_t_vhigh, adv_t_clear = 0.05, 0.35, 0.60, 0.15
+                    elif adv_tuning_mode == "ADAPTIVE (OTSU)":
+                        adv_t_water = float(np.clip(otsu_threshold(ar["mndwi"]), -0.2, 0.3))
+                        adv_t_clear = float(np.clip(otsu_threshold(ar["ndbi"]), 0.0, 0.4))
+                        veg_split = otsu_threshold(ar["ndvi"])
+                        adv_t_vlow  = float(np.clip(veg_split, 0.25, 0.45))
+                        adv_t_vhigh = float(np.clip(veg_split + 0.25, 0.55, 0.75))
+                    else:
+                        adv_t_water = st.slider("Water (MNDWI)", -1.0, 1.0, 0.05, 0.05, key="adv_s_w")
+                        adv_t_vlow = st.slider("Veg Low (NDVI)", -1.0, 1.0, 0.35, 0.05, key="adv_s_vl")
+                        adv_t_vhigh = st.slider("Veg High (NDVI)", -1.0, 1.0, 0.60, 0.05, key="adv_s_vh")
+                        adv_t_clear = st.slider("Clear Land (NDBI)", -1.0, 1.0, 0.15, 0.05, key="adv_s_c")
 
             with st.expander(":: IMAGE AESTHETICS", expanded=False):
                 p_min, p_max = st.slider("Histogram Clip %", 0, 100, (2, 98), 1, key="an_clip")
                 b_val = st.slider("Brightness", 0.1, 3.0, 1.0, 0.1, key="an_bright")
                 c_val = st.slider("Contrast", 0.1, 3.0, 1.0, 0.1, key="an_cont")
 
-            # --- NEW: Scene Metadata Panel ---
             with st.expander(":: SCENE METADATA", expanded=False):
                 st.json(st.session_state["analysis_result"].get("meta", {}))
 
@@ -205,7 +247,17 @@ with tab_analysis:
             
             legend_slot = st.empty()
             
-            # Layer Logic
+            # Shared valid mask
+            valid_mask = ~np.isnan(res["ndvi"])
+
+            # Establish Basic Classification Masks for both visualization modes
+            if 't_water' not in locals(): 
+                t_water, t_clear, t_vlow, t_vhigh = REFERENCE_THRESHOLDS.values()
+            
+            water_mask = valid_mask & (res["mndwi"] > t_water)
+            clear_mask = valid_mask & (~water_mask) & (res["ndvi"] < t_clear)
+            veg_mask = valid_mask & (~water_mask) & (~clear_mask)
+
             if layer_mode == "NDVI (VEGETATION)":
                 display_img = sanitize_image(index_to_rgb(res["ndvi"], "RdYlGn", pmin=p_min, pmax=p_max))
                 caption = "NDVI (VEGETATION HEALTH)"
@@ -219,23 +271,76 @@ with tab_analysis:
                 caption = "NDBI (URBAN/BAREN)"
                 legend_slot.empty()
             elif layer_mode == "CLASSIFICATION":
-                if 't_water' not in locals(): 
-                    t_water, t_clear, t_vlow, t_vhigh = REFERENCE_THRESHOLDS.values()
-
-                water_mask = res["mndwi"] > t_water
-                clear_mask = (~water_mask) & (res["ndvi"] < t_clear)
-                veg_mask = (~water_mask) & (~clear_mask)
                 overlay = base_rgb.copy()
-                overlay[water_mask] = [0.0, 0.3, 0.8]
-                overlay[clear_mask] = [0.6, 0.5, 0.4]
+                overlay[water_mask] = [0.18, 0.42, 0.67]
+                overlay[clear_mask] = [0.55, 0.43, 0.28]
                 veg_norm = np.clip((np.where(veg_mask, res["ndvi"], np.nan) - t_vlow) / (t_vhigh - t_vlow + 1e-6), 0, 1)
                 overlay[veg_mask] = colormaps["YlGn"](veg_norm)[..., :3][veg_mask]
+                
                 display_img = sanitize_image(overlay)
                 caption = "LAND COVER CLASSIFICATION"
                 
-                legend_slot.markdown("""<div class="legend-box"><div class="l-item"><div class="l-swatch" style="background:#004dcc;"></div><span>WATER</span></div><div class="l-item"><div class="l-swatch" style="background:#998066;"></div><span>CLEARING/URBAN</span></div><div class="l-item"><div class="l-swatch" style="background:#aadd66;"></div><span>VEG (LOW)</span></div><div class="l-item"><div class="l-swatch" style="background:#228b22;"></div><span>VEG (HIGH)</span></div></div>""", unsafe_allow_html=True)
-            else:
-                 legend_slot.empty()
+                legend_slot.markdown("""<div class="legend-box"><div class="l-item"><div class="l-swatch" style="background:rgb(46, 107, 171);"></div><span>WATER</span></div><div class="l-item"><div class="l-swatch" style="background:rgb(140, 110, 71);"></div><span>CLEAR LAND</span></div><div class="l-item"><div class="l-swatch" style="background:#aadd66;"></div><span>VEG (LOW)</span></div><div class="l-item"><div class="l-swatch" style="background:#228b22;"></div><span>VEG (HIGH)</span></div></div>""", unsafe_allow_html=True)
+                
+                basic_stats = {
+                    "water": water_mask.sum(),
+                    "clear": clear_mask.sum(),
+                    "veg": veg_mask.sum(),
+                    "total": valid_mask.sum()
+                }
+                
+            elif layer_mode == "ADVANCED CLASSIFICATION":
+                if 'adv_t_water' not in locals():
+                     adv_t_water, adv_t_vlow, adv_t_vhigh, adv_t_clear = 0.05, 0.35, 0.60, 0.15
+
+                smooth_ndvi = median_filter(res["ndvi"], size=3)
+                
+                # Hierarchical Masking & Morphological Cleaning
+                water = water_mask
+                
+                dense_veg = clean_mask(veg_mask & (smooth_ndvi > adv_t_vhigh))
+                agriculture = clean_mask(
+                    veg_mask
+                    & (smooth_ndvi > adv_t_vlow)
+                    & (smooth_ndvi <= adv_t_vhigh)
+                    & (res["ndbi"] < adv_t_clear)
+                    & (res["mndwi"] < 0.15)
+                )
+                sparse_veg = clean_mask(veg_mask & (~dense_veg) & (~agriculture))
+
+                clear_land = clean_mask(clear_mask & (res["ndbi"] > adv_t_clear))
+                dry_soil = clean_mask(clear_mask & (~clear_land))
+
+                overlay = base_rgb.copy()
+                overlay[water]       = [0.18, 0.42, 0.67]
+                overlay[clear_land]  = [0.55, 0.43, 0.28]
+                overlay[dry_soil]    = [0.79, 0.67, 0.48]
+                overlay[dense_veg]   = [0.16, 0.45, 0.20]
+                overlay[agriculture] = [0.40, 0.72, 0.32]
+                overlay[sparse_veg]  = [0.72, 0.87, 0.60]
+                
+                display_img = sanitize_image(overlay)
+                caption = "ADVANCED CLASSIFICATION"
+                
+                legend_slot.markdown("""
+                <div class="legend-box">
+                    <div class="l-item"><div class="l-swatch" style="background:rgb(46, 107, 171);"></div><span>WATER</span></div>
+                    <div class="l-item"><div class="l-swatch" style="background:rgb(140, 110, 71);"></div><span>CLEAR LAND</span></div>
+                    <div class="l-item"><div class="l-swatch" style="background:rgb(201, 171, 122);"></div><span>DRY SOIL</span></div>
+                    <div class="l-item"><div class="l-swatch" style="background:rgb(41, 115, 51);"></div><span>DENSE VEG</span></div>
+                    <div class="l-item"><div class="l-swatch" style="background:rgb(102, 184, 82);"></div><span>AGRICULTURE</span></div>
+                    <div class="l-item"><div class="l-swatch" style="background:rgb(184, 222, 153);"></div><span>SPARSE VEG</span></div>
+                </div>""", unsafe_allow_html=True)
+                
+                adv_stats = {
+                    "water": water.sum(),
+                    "clear_land": clear_land.sum(),
+                    "dry_soil": dry_soil.sum(),
+                    "dveg": dense_veg.sum(),
+                    "agri": agriculture.sum(),
+                    "sveg": sparse_veg.sum(),
+                    "total": valid_mask.sum()
+                }
 
             slot_plot = st.empty()
             slot_img = st.empty()
@@ -248,6 +353,170 @@ with tab_analysis:
             else:
                 slot_plot.empty()
                 slot_img.image(display_img, use_container_width=True, channels="RGB", caption=caption)
+
+            # --- Classification Statistics Block ---
+            if layer_mode == "CLASSIFICATION" and basic_stats["total"] > 0:
+                st.markdown("##### Class Distribution")
+                tot = basic_stats["total"]
+                c_w, c_c, c_v = st.columns(3)
+                c_w.metric("Water", f"{(basic_stats['water']/tot*100):.1f}%")
+                c_c.metric("Clear Land", f"{(basic_stats['clear']/tot*100):.1f}%")
+                c_v.metric("Vegetation", f"{(basic_stats['veg']/tot*100):.1f}%")
+
+            elif layer_mode == "ADVANCED CLASSIFICATION" and adv_stats["total"] > 0:
+                st.markdown("##### Class Distribution")
+                tot = adv_stats["total"]
+                c_w, c_cl, c_ds, c_dv, c_a, c_sv = st.columns(6)
+                c_w.metric("Water", f"{(adv_stats['water']/tot*100):.1f}%")
+                c_cl.metric("Clear Land", f"{(adv_stats['clear_land']/tot*100):.1f}%")
+                c_ds.metric("Dry Soil", f"{(adv_stats['dry_soil']/tot*100):.1f}%")
+                c_dv.metric("Dense Veg", f"{(adv_stats['dveg']/tot*100):.1f}%")
+                c_a.metric("Agriculture", f"{(adv_stats['agri']/tot*100):.1f}%")
+                c_sv.metric("Sparse Veg", f"{(adv_stats['sveg']/tot*100):.1f}%")
+
+            # --- ASSESSMENT REPORT EXPORT PANEL ---
+            st.divider()
+            st.markdown("#### :material/summarize: ASSESSMENT REPORT EXPORT")
+            
+            c_exp1, c_exp2, c_exp3 = st.columns(3)
+            with c_exp1:
+                st.markdown("**CONTENT SELECTION**")
+                include_tc = st.checkbox("Include True Color", True)
+                include_ndvi = st.checkbox("Include NDVI Map", True)
+                include_basic = st.checkbox("Include Basic Classification", True)
+                include_adv = st.checkbox("Include Advanced Classification", True)
+                include_stats = st.checkbox("Include Statistics", True)
+                include_meta = st.checkbox("Include Metadata", True)
+            with c_exp2:
+                st.markdown("**VISUAL OPTIONS**")
+                include_legend = st.checkbox("Include Legend", True)
+                include_grid = st.checkbox("Include Grid Coordinates", False)
+                high_res = st.checkbox("High Resolution Maps", True)
+            with c_exp3:
+                st.markdown("**PARAMETERS**")
+                st.info("Report will use the currently selected classification methods and threshold values.")
+
+            if st.button("Generate Assessment PDF Report", type="primary"):
+                with st.spinner("Compiling Assessment Report..."):
+                    
+                    selections = {
+                        "include_tc": include_tc,
+                        "include_ndvi": include_ndvi,
+                        "include_basic": include_basic,
+                        "include_adv": include_adv,
+                        "include_stats": include_stats,
+                        "include_meta": include_meta,
+                        "include_legend": include_legend,
+                        "basic_method": tuning_mode,
+                        "advanced_method": adv_tuning_mode,
+                        "t_water": t_water if 't_water' in locals() else REFERENCE_THRESHOLDS["water_t"],
+                        "t_clear": t_clear if 't_clear' in locals() else REFERENCE_THRESHOLDS["clear_t"],
+                        "adv_t_water": adv_t_water if 'adv_t_water' in locals() else 0.05,
+                        "adv_t_vlow": adv_t_vlow if 'adv_t_vlow' in locals() else 0.35,
+                        "adv_t_vhigh": adv_t_vhigh if 'adv_t_vhigh' in locals() else 0.60,
+                        "adv_t_clear": adv_t_clear if 'adv_t_clear' in locals() else 0.15
+                    }
+
+                    images_dict = {}
+
+                    # 1. Background image generations
+                    if include_tc:
+                        p_tc_path = os.path.join(DATA_DIR, "tc_rep.png")
+                        Image.fromarray((base_rgb * 255).astype(np.uint8)).save(p_tc_path)
+                        images_dict["tc"] = p_tc_path
+
+                    if include_ndvi:
+                        p_ndvi_path = os.path.join(DATA_DIR, "ndvi_rep.png")
+                        Image.fromarray((sanitize_image(index_to_rgb(res["ndvi"], "RdYlGn", pmin=p_min, pmax=p_max)) * 255).astype(np.uint8)).save(p_ndvi_path)
+                        images_dict["ndvi"] = p_ndvi_path
+                        
+                        # Generate NDVI Histogram
+                        hist_path = os.path.join(DATA_DIR, "ndvi_hist.png")
+                        plt.figure(figsize=(6, 4))
+                        plt.hist(res["ndvi"].flatten(), bins=80, color='green')
+                        plt.title("NDVI Distribution")
+                        plt.savefig(hist_path, bbox_inches='tight', dpi=150)
+                        plt.close()
+                        images_dict["hist"] = hist_path
+                    
+                    # Hierarchical Basic
+                    t_w = selections["t_water"]
+                    t_c = selections["t_clear"]
+                    mw = valid_mask & (res["mndwi"] > t_w)
+                    mc = valid_mask & (~mw) & (res["ndvi"] < t_c)
+                    mv = valid_mask & (~mw) & (~mc)
+                    
+                    if include_basic:
+                        p_basic_path = os.path.join(DATA_DIR, "basic_rep.png")
+                        t_vl, t_vh = REFERENCE_THRESHOLDS["veg_low"], REFERENCE_THRESHOLDS["veg_high"]
+                        ov_basic = base_rgb.copy()
+                        ov_basic[mw] = [0.18, 0.42, 0.67]
+                        ov_basic[mc] = [0.55, 0.43, 0.28]
+                        v_norm = np.clip((np.where(mv, res["ndvi"], np.nan) - t_vl) / (t_vh - t_vl + 1e-6), 0, 1)
+                        ov_basic[mv] = colormaps["YlGn"](v_norm)[..., :3][mv]
+                        Image.fromarray((sanitize_image(ov_basic) * 255).astype(np.uint8)).save(p_basic_path)
+                        images_dict["basic"] = p_basic_path
+                    
+                    # Hierarchical Advanced
+                    aw = selections["adv_t_water"]
+                    avl = selections["adv_t_vlow"]
+                    avh = selections["adv_t_vhigh"]
+                    ac = selections["adv_t_clear"]
+                    
+                    smooth_ndvi_rep = median_filter(res["ndvi"], size=3)
+                    
+                    m_w = mw
+                    m_dv = clean_mask(mv & (smooth_ndvi_rep > avh))
+                    m_a = clean_mask(mv & (smooth_ndvi_rep > avl) & (smooth_ndvi_rep <= avh) & (res["ndbi"] < ac) & (res["mndwi"] < 0.15))
+                    m_sv = clean_mask(mv & (~m_dv) & (~m_a))
+
+                    m_cl = clean_mask(mc & (res["ndbi"] > ac))
+                    m_ds = clean_mask(mc & (~m_cl))
+                    
+                    if include_adv:
+                        p_adv_path = os.path.join(DATA_DIR, "adv_rep.png")
+                        ov_adv = base_rgb.copy()
+                        ov_adv[m_w]  = [0.18, 0.42, 0.67] 
+                        ov_adv[m_cl] = [0.55, 0.43, 0.28] 
+                        ov_adv[m_ds] = [0.79, 0.67, 0.48] 
+                        ov_adv[m_dv] = [0.16, 0.45, 0.20] 
+                        ov_adv[m_a]  = [0.40, 0.72, 0.32] 
+                        ov_adv[m_sv] = [0.72, 0.87, 0.60] 
+                        Image.fromarray((sanitize_image(ov_adv) * 255).astype(np.uint8)).save(p_adv_path)
+                        images_dict["adv"] = p_adv_path
+
+                    tot = valid_mask.sum()
+                    stats = {
+                        "mean_ndvi": mean_ndvi,
+                        "pct_water": m_w.sum()/tot*100 if tot > 0 else 0,
+                        "pct_clear": m_cl.sum()/tot*100 if tot > 0 else 0,
+                        "pct_dry_soil": m_ds.sum()/tot*100 if tot > 0 else 0,
+                        "pct_dveg": m_dv.sum()/tot*100 if tot > 0 else 0,
+                        "pct_sveg": m_sv.sum()/tot*100 if tot > 0 else 0,
+                        "pct_agri": m_a.sum()/tot*100 if tot > 0 else 0,
+                    }
+                    
+                    meta_info = {
+                        "location_name": loc_name,
+                        "description": loc_desc,
+                        "date": extract_date(file_path).strftime("%Y-%m-%d"),
+                        "scene": selected_file,
+                        **res["meta"]
+                    }
+
+                    pdf_bytes = generate_assessment_report(
+                        stats=stats,
+                        meta_info=meta_info,
+                        images=images_dict,
+                        selections=selections
+                    )
+
+                st.download_button(
+                    label=":material/download: Download Assessment PDF Report",
+                    data=pdf_bytes,
+                    file_name=f"{report_prefix}_assessment_report.pdf",
+                    mime="application/pdf"
+                )
 
 # ------------------------------------------------------------------------------
 # TAB 2: CHANGE DETECTION
@@ -263,7 +532,7 @@ with tab_change:
     subset_labels = [all_labels[i] for i in subset_indices]
     
     timeline_str = " >> ".join(subset_labels) if len(subset_labels) <= 4 else f"{subset_labels[0]} >> ... ({len(subset_labels)-2} frames) ... >> {subset_labels[-1]}"
-    st.markdown(f'<div style="background:#121214; padding:0.5rem 1rem; border-radius:4px; border:1px solid #27272a; font-family:\'JetBrains Mono\'; font-size:0.8rem; color:#a1a1aa; text-align:center; margin-bottom:1rem;">{timeline_str}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div style="background:var(--bg-panel); padding:0.5rem 1rem; border-radius:6px; border:1px solid var(--border-main); font-family:\'JetBrains Mono\'; font-size:0.8rem; color:var(--text-muted); text-align:center; margin-bottom:1rem;">{timeline_str}</div>', unsafe_allow_html=True)
     
     if len(subset_files) < 2: st.warning("SELECT > 1 DATE"); st.stop()
     
@@ -357,17 +626,17 @@ with tab_change:
         <div class="metric-container" style="margin-bottom: 2rem;">
             <div class="metric-box loss">
                 <div class="metric-label">VEGETATION REGRESSION</div>
-                <div class="metric-value" style="color:#c084fc;">{p_loss:.2f}%</div>
+                <div class="metric-value" style="color:var(--accent-loss);">{p_loss:.2f}%</div>
                 <div class="metric-label" style="margin-top:0.2rem;">INTENSITY: {ext_stats["avg_loss_val"]:.3f}</div>
             </div>
             <div class="metric-box gain">
                 <div class="metric-label">VEGETATION ACCRETION</div>
-                <div class="metric-value" style="color:#bef264;">{p_gain:.2f}%</div>
+                <div class="metric-value" style="color:var(--accent-gain);">{p_gain:.2f}%</div>
                 <div class="metric-label" style="margin-top:0.2rem;">INTENSITY: {ext_stats["avg_gain_val"]:.3f}</div>
             </div>
             <div class="metric-box">
                 <div class="metric-label">NET SPECTRAL DELTA</div>
-                <div class="metric-value" style="color:#fafafa;">{p_gain - p_loss:+.2f}%</div>
+                <div class="metric-value" style="color:var(--text-main);">{p_gain - p_loss:+.2f}%</div>
                 <div class="metric-label" style="margin-top:0.2rem;">COMPOSITE SCORE</div>
             </div>
         </div>
@@ -392,8 +661,8 @@ with tab_change:
         with c_map:
             rgb_base = adjust_display(sanitize_image(stretch(np.stack(cd["img_end"][:3], axis=-1), pmin=cp_min, pmax=cp_max)), brightness=map_b, contrast=map_c)
             out_img = rgb_base.copy()
-            c_loss = np.array([0.75, 0.5, 0.98]) 
-            c_gain = np.array([0.74, 0.94, 0.39]) 
+            c_loss = np.array([0.85, 0.26, 0.32]) # Translating --accent-loss to map array 
+            c_gain = np.array([0.15, 0.68, 0.37]) # Translating --accent-gain to map array
             
             if show_loss: out_img[deg_mask] = (1-alpha)*out_img[deg_mask] + alpha*c_loss
             if show_gain: out_img[imp_mask] = (1-alpha)*out_img[imp_mask] + alpha*c_gain
@@ -411,7 +680,6 @@ with tab_change:
                 cd_slot_plot.empty()
                 cd_slot_img.image(sanitize_image(out_img), use_container_width=True, caption=f"CHANGE MAP | SENSITIVITY: {sens}")
 
-            # --- NEW: Quick Image Download Button ---
             img_pil = Image.fromarray((sanitize_image(out_img) * 255).astype(np.uint8))
             buf = io.BytesIO()
             img_pil.save(buf, format="PNG")
@@ -441,51 +709,46 @@ with tab_change:
                 })
                 
                 fig_trend = px.line(df_trend, x="Date", y=["Regression Zone", "Stable Zone"], 
-                              color_discrete_map={"Regression Zone": "#ef4444", "Stable Zone": "#22c55e"})
-                fig_trend.update_layout(plot_bgcolor="#18181b", paper_bgcolor="#18181b", font_color="#a1a1aa", 
+                              color_discrete_map={"Regression Zone": "#da4453", "Stable Zone": "#27ae60"})
+                fig_trend.update_layout(plot_bgcolor=p_bg, paper_bgcolor=p_bg, font_color=p_text, 
                                   height=350, margin=dict(l=20, r=20, t=20, b=20), legend=dict(orientation="h", y=1.1, x=0))
                 st.plotly_chart(fig_trend, use_container_width=True)
             else:
                 st.info("No significant change detected to profile.")
                 
-        # --- NEW: Change Histogram ---
         with col_chart2:
             st.markdown("##### CHANGE MAGNITUDE DISTRIBUTION")
             valid_changes = cd["change_val"][cd["mask"]]
-            # Use subset to keep UI snappy
             sample_changes = valid_changes[::10] if len(valid_changes) > 10000 else valid_changes
-            fig_hist = px.histogram(sample_changes, nbins=60, color_discrete_sequence=['teal'])
-            fig_hist.update_layout(plot_bgcolor="#18181b", paper_bgcolor="#18181b", font_color="#a1a1aa", 
+            fig_hist = px.histogram(sample_changes, nbins=60, color_discrete_sequence=['#3daee9'])
+            fig_hist.update_layout(plot_bgcolor=p_bg, paper_bgcolor=p_bg, font_color=p_text, 
                               height=350, margin=dict(l=20, r=20, t=20, b=20), showlegend=False, xaxis_title="Spectral Change")
             st.plotly_chart(fig_hist, use_container_width=True)
 
-        # --- NEW: PDF REPORT GENERATOR ---
+        # --- CHANGE DETECTION REPORT GENERATOR ---
         st.divider()
         st.markdown("#### :material/summarize: REPORT EXPORT")
         
         c_rep1, c_rep2 = st.columns(2)
         with c_rep1:
-            include_stats = st.checkbox("Include Executive Summary", True)
-            include_map = st.checkbox("Include Change Map", True)
+            include_stats = st.checkbox("Include Executive Summary", True, key="cd_stats")
+            include_map = st.checkbox("Include Change Map", True, key="cd_map")
         with c_rep2:
-            include_hist = st.checkbox("Include Histogram", True)
-            include_meta = st.checkbox("Include Metadata", True)
+            include_hist = st.checkbox("Include Histogram", True, key="cd_hist")
+            include_meta = st.checkbox("Include Metadata", True, key="cd_meta")
 
-        if st.button("Generate PDF Report", type="primary"):
-            with st.spinner("Compiling PDF Report..."):
-                # Save visual assets to temp locations for FPDF
+        if st.button("Generate Change PDF Report", type="primary"):
+            with st.spinner("Compiling Change Report..."):
                 map_path = os.path.join(DATA_DIR, "temp_map.png")
                 img_pil.save(map_path)
                 
                 hist_path = os.path.join(DATA_DIR, "temp_hist.png")
-                # Using matplotlib to safely generate the static image for PDF injection
                 plt.figure(figsize=(6,4))
-                plt.hist(sample_changes, bins=60, color='teal')
+                plt.hist(sample_changes, bins=60, color='#3daee9')
                 plt.title("Change Magnitude Distribution")
                 plt.savefig(hist_path, bbox_inches='tight', dpi=150)
                 plt.close()
 
-                # Build dictionary of parameters
                 report_bytes = generate_change_report(
                     stats={
                         "p_loss": p_loss,
@@ -496,6 +759,8 @@ with tab_change:
                     },
                     meta_info={
                         "session_id": "0X8291A",
+                        "location_name": loc_name,
+                        "description": loc_desc,
                         "timeline": timeline_str,
                         "file_count": len(subset_files),
                         "sensitivity": sens,
@@ -514,9 +779,9 @@ with tab_change:
                 )
 
             st.download_button(
-                label=":material/download: Download PDF Report",
+                label=":material/download: Download Change PDF Report",
                 data=report_bytes,
-                file_name="ecoscepter_report.pdf",
+                file_name=f"{report_prefix}_change_report.pdf",
                 mime="application/pdf"
             )
 
@@ -524,4 +789,4 @@ with tab_change:
 # TAB 3: DOCS
 # ------------------------------------------------------------------------------
 with tab_docs:
-    st.markdown("""### SYSTEM DOCUMENTATION\n#### 1. ANALYSIS WORKFLOW\n* **Automated Computation:** The engine now proactively calculates spectral trends upon data ingestion.\n* **Smart Caching:** Visual adjustments (Opacity, Contrast) are decoupled from the analytical backend for zero-latency updates.\n#### 2. TERMINOLOGY\n* **Vegetation Regression:** Area where biomass density has statistically significantly decreased.\n* **Vegetation Accretion:** Area where biomass density has increased.\n* **Net Spectral Delta:** The composite balance of ecological gain versus loss.""")
+    st.markdown("""### SYSTEM DOCUMENTATION\n#### 1. ANALYSIS WORKFLOW\n* **Automated Computation:** The engine now proactively calculates spectral trends upon data ingestion.\n* **Smart Caching:** Visual adjustments are decoupled from the analytical backend for zero-latency updates.\n#### 2. CLASSIFICATION SYSTEM\n* **Basic Classification:** Segment image into generic Water, Clear Land, and Vegetation gradients.\n* **Advanced Classification:** Extends interpretation to Dense vs Sparse Vegetation, Agriculture, Clear Land, and Dry Soil using hierarchically chained rulesets for higher accuracy.\n#### 3. TERMINOLOGY\n* **Vegetation Regression:** Area where biomass density has statistically significantly decreased.\n* **Vegetation Accretion:** Area where biomass density has increased.\n* **Net Spectral Delta:** The composite balance of ecological gain versus loss.""")
