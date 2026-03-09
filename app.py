@@ -91,6 +91,7 @@ with st.sidebar:
     st.markdown("### :material/info: CONTEXTUAL METADATA")
     loc_name = st.text_input("Location Name", key="loc_name", placeholder="e.g. Amazon Rainforest Sector 7")
     loc_desc = st.text_area("Description", key="loc_desc", placeholder="Brief description of the monitoring site...")
+    aoi_config = st.text_input("Area of Interest (AOI)", key="aoi_config", placeholder="e.g., [min_lon, min_lat, max_lon, max_lat]")
     
     st.divider()
     
@@ -499,6 +500,7 @@ with tab_analysis:
                     meta_info = {
                         "location_name": loc_name,
                         "description": loc_desc,
+                        "aoi": aoi_config,
                         "date": extract_date(file_path).strftime("%Y-%m-%d"),
                         "scene": selected_file,
                         **res["meta"]
@@ -561,7 +563,9 @@ with tab_change:
                 mask_ref = valid_data_mask(img1) & (~water_mask_from_mndwi(mndwi_ref))
                 d_ndvi, d_ndbi = delta(ndvi0, ndvi1), delta(ndbi0, ndbi1)
                 
-                score, raw_change = composite_change_score(d_ndvi, d_ndbi, ndvi0)
+                # FIXED: 2-image variable unpacking crash
+                score = composite_change_score(d_ndvi, d_ndbi, ndvi0)
+                raw_change = d_ndvi
                 
                 img_start, img_end = img0, img1
                 ndvi_stack_masked = np.stack([np.where(mask_ref, ndvi0, np.nan), np.where(mask_ref, ndvi1, np.nan)])
@@ -615,7 +619,16 @@ with tab_change:
         # Stats
         sens = st.session_state.get("cd_sens", 0.5) 
         deg_mask = binary_opening(apply_threshold(cd["score"], aggressiveness_to_threshold(cd["score"], sens)), structure=np.ones((3,3)))
-        imp_mask = binary_opening(cd["change_val"] > max(np.nanpercentile(cd["change_val"], 85 - (sens * 15)), 0.05), structure=np.ones((3,3)))
+        
+        # FIXED: Percentile crash on all-NaN array
+        valid_change_vals = cd["change_val"][np.isfinite(cd["change_val"])]
+        if valid_change_vals.size > 0:
+            gain_thresh = max(np.percentile(valid_change_vals, 85 - (sens * 15)), 0.05)
+        else:
+            gain_thresh = 0.05  
+            
+        imp_mask = binary_opening(cd["change_val"] > gain_thresh, structure=np.ones((3,3)))
+        
         px_total = np.sum(cd["mask"])
         p_loss = (np.sum(deg_mask & cd["mask"]) / px_total * 100) if px_total > 0 else 0
         p_gain = (np.sum(imp_mask & cd["mask"]) / px_total * 100) if px_total > 0 else 0
@@ -761,6 +774,7 @@ with tab_change:
                         "session_id": "0X8291A",
                         "location_name": loc_name,
                         "description": loc_desc,
+                        "aoi": aoi_config,
                         "timeline": timeline_str,
                         "file_count": len(subset_files),
                         "sensitivity": sens,
