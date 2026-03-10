@@ -32,8 +32,6 @@ load_css("style.css")
 # ==============================================================================
 with st.sidebar:
     st.markdown("## EcoScepter")
-    st.markdown('<div style="font-size: 0.75rem; color: var(--text-muted); margin-top: -1rem; margin-bottom: 2rem;">V5.0 // PRO ANALYTICS</div>', unsafe_allow_html=True)
-    
     st.markdown("### :material/info: CONTEXTUAL METADATA")
     loc_name = st.text_input("Location Name", key="loc_name", placeholder="e.g. Amazon Rainforest Sector 7")
     loc_desc = st.text_area("Description", key="loc_desc", placeholder="Brief description of the monitoring site...")
