@@ -105,9 +105,16 @@ def render_change_tab(raw_files, DATA_DIR, loc_name, loc_desc, aoi_config, repor
         deg_mask = binary_opening(apply_threshold(cd["score"], deg_thresh), structure=np.ones((3,3))) & cd["mask"]
         
         valid_change_vals = cd["change_val"][cd["mask"] & np.isfinite(cd["change_val"])]
-        gain_thresh = max(np.percentile(valid_change_vals, 85 - (sens * 15)), 0.05) if valid_change_vals.size > 0 else 0.05
-        imp_mask = binary_opening(cd["change_val"] > gain_thresh, structure=np.ones((3,3))) & cd["mask"]
-        
+
+        gain_thresh = max(np.percentile(valid_change_vals, 96 - (sens * 10)), 0.10) if valid_change_vals.size > 0 else 0.10
+
+        gain_condition = (cd["change_val"] > gain_thresh) & (cd["change_val"] > 0.10)
+
+        imp_mask = binary_opening(
+            gain_condition,
+            structure=np.ones((3,3))
+        ) & cd["mask"]
+                
         px_total = np.sum(cd["mask"])
         p_loss = (np.sum(deg_mask & cd["mask"]) / px_total * 100) if px_total > 0 else 0
         p_gain = (np.sum(imp_mask & cd["mask"]) / px_total * 100) if px_total > 0 else 0
