@@ -67,10 +67,7 @@ def generate_assessment_report(stats: dict, meta_info: dict, images: dict, selec
         categories = [
             ("Water", f"{stats.get('pct_water', 0):.2f}%"),
             ("Clear Land", f"{stats.get('pct_clear', 0):.2f}%"),
-            ("Dry Soil", f"{stats.get('pct_dry_soil', 0):.2f}%"),
-            ("Dense Vegetation", f"{stats.get('pct_dveg', 0):.2f}%"),
-            ("Agricultural Vegetation", f"{stats.get('pct_agri', 0):.2f}%"),
-            ("Sparse Vegetation", f"{stats.get('pct_sveg', 0):.2f}%"),
+            ("Vegetation", f"{stats.get('pct_veg', 0):.2f}%"),
         ]
         
         pdf.set_fill_color(245, 245, 245)
@@ -86,13 +83,6 @@ def generate_assessment_report(stats: dict, meta_info: dict, images: dict, selec
     pdf.cell(0, 6, f"Basic Method: {selections.get('basic_method', 'N/A')}", ln=True)
     pdf.cell(0, 6, f"  - Water Threshold (MNDWI): {selections.get('t_water', 'N/A'):.2f}", ln=True)
     pdf.cell(0, 6, f"  - Clear Land Threshold (NDVI): {selections.get('t_clear', 'N/A'):.2f}", ln=True)
-    
-    pdf.ln(2)
-    pdf.cell(0, 6, f"Advanced Method: {selections.get('advanced_method', 'N/A')}", ln=True)
-    pdf.cell(0, 6, f"  - Water Threshold (MNDWI): {selections.get('adv_t_water', 'N/A'):.2f}", ln=True)
-    pdf.cell(0, 6, f"  - Vegetation Low (NDVI): {selections.get('adv_t_vlow', 'N/A'):.2f}", ln=True)
-    pdf.cell(0, 6, f"  - Vegetation High (NDVI): {selections.get('adv_t_vhigh', 'N/A'):.2f}", ln=True)
-    pdf.cell(0, 6, f"  - Clear Land Threshold (NDBI): {selections.get('adv_t_clear', 'N/A'):.2f}", ln=True)
     pdf.ln(10)
 
     # --- LEGEND SECTION ---
@@ -103,10 +93,8 @@ def generate_assessment_report(stats: dict, meta_info: dict, images: dict, selec
         
         legend_colors = [
             ("Water", (46, 107, 171)),
-            ("Dense Vegetation", (41, 115, 51)),
-            ("Agricultural Vegetation", (102, 184, 82)),
-            ("Sparse Vegetation", (184, 222, 153)),
-            ("Dry Soil", (201, 171, 122)),
+            ("Vegetation (High)", (34, 139, 34)),
+            ("Vegetation (Low)", (170, 221, 102)),
             ("Clear Land", (140, 110, 71))
         ]
         
@@ -131,8 +119,6 @@ def generate_assessment_report(stats: dict, meta_info: dict, images: dict, selec
         map_configs.append(('ndvi', 'NDVI Map (Vegetation Index)'))
     if selections.get("include_basic", True) and "basic" in images:
         map_configs.append(('basic', 'Basic Classification'))
-    if selections.get("include_adv", True) and "adv" in images:
-        map_configs.append(('adv', 'Advanced Classification'))
     if "hist" in images:
         map_configs.append(('hist', 'NDVI Distribution'))
         
