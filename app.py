@@ -4,6 +4,7 @@ import glob
 import tempfile
 import re
 import streamlit as st
+import gc
 
 # Import the new modular tabs
 from scripts.tab_analysis import render_analysis_tab
@@ -36,6 +37,7 @@ with st.sidebar:
     st.markdown("### :material/info: CONTEXTUAL METADATA")
     loc_name = st.text_input("Location Name", key="loc_name", placeholder="e.g. Amazon Rainforest Sector 7")
     loc_desc = st.text_area("Description", key="loc_desc", placeholder="Brief description of the monitoring site...")
+    # Explicitly maintained AOI configuration definition
     aoi_config = st.text_input("Area of Interest (AOI)", key="aoi_config", placeholder="e.g., [min_lon, min_lat, max_lon, max_lat]")
     
     st.divider()
@@ -86,6 +88,9 @@ with st.sidebar:
     except ValueError as e:
         st.error(f"Date Parsing Error: {e}"); st.stop()
 
+# Force garbage collection after file parsing
+gc.collect()
+
 # ==============================================================================
 # 3. MAIN INTERFACE TABS
 # ==============================================================================
@@ -97,7 +102,6 @@ tab_analysis, tab_change, tab_docs = st.tabs(["VEGETATION INDICES", "CHANGE DETE
 safe_loc_name = re.sub(r'[^a-zA-Z0-9_]', '_', loc_name.strip()) if loc_name.strip() else ""
 report_prefix = f"ecoscepter_{safe_loc_name}" if safe_loc_name else "ecoscepter"
 
-# Render Tabs dynamically mapped to their individual backend files
 with tab_analysis:
     render_analysis_tab(raw_files, DATA_DIR, loc_name, loc_desc, aoi_config, report_prefix)
 
@@ -105,4 +109,4 @@ with tab_change:
     render_change_tab(raw_files, DATA_DIR, loc_name, loc_desc, aoi_config, report_prefix)
 
 with tab_docs:
-    st.markdown("""### SYSTEM DOCUMENTATION\n#### 1. ANALYSIS WORKFLOW\n* **Automated Computation:** The engine now proactively calculates spectral trends upon data ingestion.\n* **Smart Caching:** Visual adjustments are decoupled from the analytical backend for zero-latency updates.\n#### 2. CLASSIFICATION SYSTEM\n* **Basic Classification:** Segment image into generic Water, Clear Land, and Vegetation gradients.\n#### 3. TERMINOLOGY\n* **Vegetation Regression:** Area where biomass density has statistically significantly decreased.\n* **Vegetation Accretion:** Area where biomass density has increased.\n* **Net Spectral Delta:** The composite balance of ecological gain versus loss.""")
+    st.markdown("""### SYSTEM DOCUMENTATION\n#### 1. ANALYSIS WORKFLOW\n* **Automated Computation:** The engine now proactively calculates spectral trends upon data ingestion.\n* **Smart Memory:** Visual adjustments happen on-demand with active garbage collection.\n#### 2. CLASSIFICATION SYSTEM\n* **Basic Classification:** Segment image into generic Water, Clear Land, and Vegetation gradients.\n#### 3. TERMINOLOGY\n* **Vegetation Regression:** Area where biomass density has statistically significantly decreased.\n* **Vegetation Accretion:** Area where biomass density has increased.\n* **Net Spectral Delta:** The composite balance of ecological gain versus loss.""")
