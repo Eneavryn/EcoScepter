@@ -17,25 +17,19 @@ class EcoReport(FPDF):
         self.cell(0, 10, f'Page {self.page_no()}', 0, 0, 'C')
 
 def generate_assessment_report(stats: dict, meta_info: dict, images: dict, selections: dict) -> bytes:
-    """
-    Generates an EcoScepter Assessment Report for individual scenes dynamically based on user selections.
-    """
     pdf = EcoReport()
     pdf.add_page()
     pdf.set_auto_page_break(auto=True, margin=15)
     
-    # --- TITLE SECTION ---
     pdf.set_font("Arial", "B", 24)
     pdf.set_text_color(20, 20, 20)
     pdf.cell(0, 15, "EcoScepter Assessment Report", ln=True)
     
-    # --- METADATA SECTION ---
     pdf.set_font("Arial", "", 10)
     pdf.set_text_color(100, 100, 100)
     pdf.cell(0, 5, f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}", ln=True)
     loc_name = meta_info.get("location_name", "").strip()
-    if loc_name:
-        pdf.cell(0, 5, f"Location Name: {loc_name}", ln=True)
+    if loc_name: pdf.cell(0, 5, f"Location Name: {loc_name}", ln=True)
     
     desc = meta_info.get("description", "").strip()
     if desc:
@@ -43,7 +37,6 @@ def generate_assessment_report(stats: dict, meta_info: dict, images: dict, selec
         pdf.multi_cell(0, 5, f"Description:\n{desc}")
     pdf.ln(10)
 
-    # --- VEGETATION SUMMARY & STATISTICS ---
     if selections.get("include_stats", True):
         pdf.set_font("Arial", "B", 14)
         pdf.set_text_color(0)
@@ -59,7 +52,6 @@ def generate_assessment_report(stats: dict, meta_info: dict, images: dict, selec
         pdf.cell(0, 8, f"Health Category: {veg_health}", ln=True)
         pdf.ln(5)
 
-        # --- LAND COVER COMPOSITION ---
         pdf.set_font("Arial", "B", 14)
         pdf.cell(0, 10, "2. Land Cover Composition", ln=True)
         pdf.set_font("Arial", "", 11)
@@ -76,7 +68,6 @@ def generate_assessment_report(stats: dict, meta_info: dict, images: dict, selec
             pdf.cell(95, 8, value, 1, 1, 'R', 0)
         pdf.ln(10)
 
-    # --- CLASSIFICATION PARAMETERS ---
     pdf.set_font("Arial", "B", 14)
     pdf.cell(0, 10, "Classification Parameters", ln=True)
     pdf.set_font("Arial", "", 10)
@@ -85,7 +76,6 @@ def generate_assessment_report(stats: dict, meta_info: dict, images: dict, selec
     pdf.cell(0, 6, f"  - Clear Land Threshold (NDVI): {selections.get('t_clear', 'N/A'):.2f}", ln=True)
     pdf.ln(10)
 
-    # --- LEGEND SECTION ---
     if selections.get("include_legend", True):
         pdf.set_font("Arial", "B", 12)
         pdf.cell(0, 10, "Map Legend", ln=True)
@@ -106,28 +96,20 @@ def generate_assessment_report(stats: dict, meta_info: dict, images: dict, selec
             pdf.ln(1)
         pdf.ln(10)
 
-    # --- VISUAL MAPS ---
     pdf.add_page()
     pdf.set_font("Arial", "B", 14)
     pdf.cell(0, 10, "Visual Maps & Data", ln=True)
     pdf.ln(5)
     
     map_configs = []
-    if selections.get("include_tc", True) and "tc" in images:
-        map_configs.append(('tc', 'True Color Composite'))
-    if selections.get("include_ndvi", True) and "ndvi" in images:
-        map_configs.append(('ndvi', 'NDVI Map (Vegetation Index)'))
-    if selections.get("include_basic", True) and "basic" in images:
-        map_configs.append(('basic', 'Basic Classification'))
-    if "hist" in images:
-        map_configs.append(('hist', 'NDVI Distribution'))
+    if selections.get("include_tc", True) and "tc" in images: map_configs.append(('tc', 'True Color Composite'))
+    if selections.get("include_ndvi", True) and "ndvi" in images: map_configs.append(('ndvi', 'NDVI Map (Vegetation Index)'))
+    if selections.get("include_basic", True) and "basic" in images: map_configs.append(('basic', 'Basic Classification'))
+    if "hist" in images: map_configs.append(('hist', 'NDVI Distribution'))
         
     for key, title in map_configs:
         try:
-            # Force page break if image will overflow
-            if pdf.get_y() > 200:
-                pdf.add_page()
-            
+            if pdf.get_y() > 200: pdf.add_page()
             pdf.set_font("Arial", "B", 12)
             pdf.cell(0, 8, title, ln=True)
             pdf.image(images[key], x=20, w=170)
@@ -136,13 +118,11 @@ def generate_assessment_report(stats: dict, meta_info: dict, images: dict, selec
         except Exception as e:
             pdf.cell(0, 8, f"[Error loading {title} image: {str(e)}]", ln=True)
 
-    # --- TECHNICAL METADATA ---
     if selections.get("include_meta", True):
         pdf.add_page()
         pdf.set_font("Arial", "B", 14)
         pdf.cell(0, 10, "Technical Metadata", ln=True)
         pdf.set_font("Courier", "", 10)
-        
         tech_txt = f"""
         -- RASTER PROPERTIES --
         Scene Date:     {meta_info.get('date', 'N/A')}
@@ -157,21 +137,11 @@ def generate_assessment_report(stats: dict, meta_info: dict, images: dict, selec
 
     return pdf.output(dest='S').encode('latin-1')
 
-
-def generate_change_report(
-    stats: dict, 
-    meta_info: dict,
-    images: dict, 
-    selections: dict
-) -> bytes:
-    """
-    Generates a PDF report based on user selections.
-    """
+def generate_change_report(stats: dict, meta_info: dict, images: dict, selections: dict) -> bytes:
     pdf = EcoReport()
     pdf.add_page()
     pdf.set_auto_page_break(auto=True, margin=15)
     
-    # --- TITLE SECTION ---
     pdf.set_font("Arial", "B", 24)
     pdf.set_text_color(20, 20, 20)
     pdf.cell(0, 15, "Change Detection Analysis", ln=True)
@@ -181,10 +151,8 @@ def generate_change_report(
     pdf.cell(0, 5, f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}", ln=True)
     pdf.cell(0, 5, f"Session ID: {meta_info.get('session_id', 'N/A')}", ln=True)
     
-    # Contextual Metadata Injection
     loc_name = meta_info.get("location_name", "").strip()
-    if loc_name:
-        pdf.cell(0, 5, f"Location Name: {loc_name}", ln=True)
+    if loc_name: pdf.cell(0, 5, f"Location Name: {loc_name}", ln=True)
         
     desc = meta_info.get("description", "").strip()
     if desc:
@@ -193,16 +161,13 @@ def generate_change_report(
         
     pdf.ln(10)
 
-    # --- 1. GLOBAL STATISTICS ---
     if selections.get("include_stats", True):
         pdf.set_font("Arial", "B", 14)
         pdf.set_text_color(0)
         pdf.cell(0, 10, "1. Executive Summary", ln=True)
-        
         pdf.set_font("Arial", "", 11)
         pdf.set_fill_color(245, 245, 245)
         
-        # Simple Table
         metrics = [
             ("Total Loss Detected", f"{stats['p_loss']:.2f}%"),
             ("Total Gain Detected", f"{stats['p_gain']:.2f}%"),
@@ -216,13 +181,10 @@ def generate_change_report(
             pdf.cell(95, 8, value, 1, 1, 'R', 0)
         pdf.ln(10)
 
-    # --- 2. CHANGE MAP VISUALIZATION ---
     if selections.get("include_map", True) and "map" in images:
         pdf.set_font("Arial", "B", 14)
         pdf.cell(0, 10, "2. Geospatial Change Map", ln=True)
         pdf.ln(2)
-        
-        # Image fits within page width (approx 190mm)
         try:
             pdf.image(images['map'], x=10, w=190)
             pdf.ln(5)
@@ -232,7 +194,6 @@ def generate_change_report(
             pdf.cell(0, 10, f"Error loading map image: {str(e)}", ln=True)
         pdf.ln(10)
 
-    # --- 3. DISTRIBUTION ANALYSIS ---
     if selections.get("include_hist", True) and "hist" in images:
         pdf.set_font("Arial", "B", 14)
         pdf.cell(0, 10, "3. Change Magnitude Distribution", ln=True)
@@ -246,12 +207,10 @@ def generate_change_report(
              pdf.cell(0, 10, f"Error loading histogram: {str(e)}", ln=True)
         pdf.ln(10)
 
-    # --- 4. METADATA (UPDATED) ---
     if selections.get("include_meta", True):
         pdf.add_page()
         pdf.set_font("Arial", "B", 14)
         pdf.cell(0, 10, "4. Technical & Visual Metadata", ln=True)
-        
         pdf.set_font("Courier", "", 9)
         meta_txt = f"""
         -- DATA PARAMETERS --

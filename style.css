@@ -1,16 +1,16 @@
-/* style.css */
+/* EcoScepter/style.css */
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;700&display=swap');
 
 :root {
     /* KDE Plasma 6 Breeze Dark Neutral Palette */
-    --bg-main: #232629;         /* True neutral charcoal base */
-    --bg-panel: #31363b;        /* Slightly elevated panel color */
-    --border-main: #4d5057;     /* Soft border, no harsh contrast */
-    --text-main: #eff0f1;       /* Crisp, readable off-white */
-    --text-muted: #bdc3c7;      /* Softened secondary text */
-    --accent-primary: #3daee9;  /* Breeze Blue */
-    --accent-loss: #da4453;     /* Clear red for loss */
-    --accent-gain: #27ae60;     /* Clear green for accretion */
+    --bg-main: #181c20;         
+    --bg-panel: #252c33;        
+    --border-main: #4d5057;     
+    --text-main: #eff0f1;       
+    --text-muted: #bdc3c7;      
+    --accent-primary: #3daee9;  
+    --accent-loss: #da4453;     
+    --accent-gain: #27ae60;     
 }
 
 /* Base Theme */
