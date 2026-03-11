@@ -1,4 +1,3 @@
-# EcoScepter/scripts/io.py
 import rasterio
 import numpy as np
 import os

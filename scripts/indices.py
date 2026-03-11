@@ -1,4 +1,3 @@
-# EcoScepter/scripts/indices.py
 import numpy as np
 
 def safe_div(numer: np.ndarray, denom: np.ndarray) -> np.ndarray:

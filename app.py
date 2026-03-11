@@ -1,4 +1,3 @@
-# EcoScepter/app.py
 import os
 import glob
 import tempfile
@@ -6,7 +5,7 @@ import re
 import streamlit as st
 import gc
 
-# Import the new modular tabs
+# Import the modular tabs
 from scripts.tab_analysis import render_analysis_tab
 from scripts.tab_change import render_change_tab
 from scripts.io import extract_date

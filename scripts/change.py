@@ -1,4 +1,3 @@
-# EcoScepter/scripts/change.py
 import numpy as np
 
 def normalize(arr: np.ndarray) -> np.ndarray:

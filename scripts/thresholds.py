@@ -1,4 +1,3 @@
-# EcoScepter/scripts/thresholds.py
 import numpy as np
 
 def rosins_threshold(score: np.ndarray) -> float:

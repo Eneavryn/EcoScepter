@@ -1,4 +1,3 @@
-# EcoScepter/scripts/masking.py
 import numpy as np
 
 def valid_data_mask(arr: np.ndarray) -> np.ndarray:

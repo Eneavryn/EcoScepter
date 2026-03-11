@@ -1,4 +1,3 @@
-# EcoScepter/scripts/assessment.py
 import numpy as np
 from scripts.masking import valid_data_mask
 from scripts.indices import compute_ndvi, compute_mndwi, compute_ndbi

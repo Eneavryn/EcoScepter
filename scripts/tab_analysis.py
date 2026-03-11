@@ -1,4 +1,3 @@
-# EcoScepter/scripts/tab_analysis.py
 import os
 import gc
 import streamlit as st
