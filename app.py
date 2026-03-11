@@ -11,9 +11,8 @@ from scripts.tab_analysis import render_analysis_tab
 from scripts.tab_change import render_change_tab
 from scripts.io import extract_date
 
-# ==============================================================================
+
 # 1. CORE CONFIGURATION & THEME LOADER
-# ==============================================================================
 st.set_page_config(
     layout="wide",
     page_title="EcoScepter | Remote Sensing Analytics",
@@ -27,9 +26,8 @@ def load_css(file_name):
 
 load_css("style.css")
 
-# ==============================================================================
+
 # 2. SIDEBAR: DATA INGESTION & METADATA
-# ==============================================================================
 with st.sidebar:
     st.markdown("## EcoScepter")
     st.markdown("### :material/info: CONTEXTUAL METADATA")
@@ -89,9 +87,8 @@ with st.sidebar:
 # Force garbage collection after file parsing
 gc.collect()
 
-# ==============================================================================
+
 # 3. MAIN INTERFACE TABS
-# ==============================================================================
 session_title = loc_name if loc_name else "Target Area Analysis"
 st.markdown(f"""<div class="header-bar"><div class="app-brand">{session_title}</div><div class="session-tag">ID: 0X8291A</div></div>""", unsafe_allow_html=True)
 
