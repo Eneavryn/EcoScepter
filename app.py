@@ -103,4 +103,5 @@ with tab_change:
     render_change_tab(raw_files, DATA_DIR, loc_name, loc_desc, aoi_config, report_prefix)
 
 with tab_docs:
-    st.markdown("""### SYSTEM DOCUMENTATION\n#### 1. ANALYSIS WORKFLOW\n* **Automated Computation:** The engine now proactively calculates spectral trends upon data ingestion.\n* **Smart Memory:** Visual adjustments happen on-demand with active garbage collection.\n#### 2. CLASSIFICATION SYSTEM\n* **Basic Classification:** Segment image into generic Water, Clear Land, and Vegetation gradients.\n#### 3. TERMINOLOGY\n* **Vegetation Regression:** Area where biomass density has statistically significantly decreased.\n* **Vegetation Accretion:** Area where biomass density has increased.\n* **Net Spectral Delta:** The composite balance of ecological gain versus loss.""")
+    with open("docs.md") as f:
+        st.markdown(f.read())
