@@ -4,7 +4,7 @@ EcoScepter operates in **two stages**:
 
 1. **Satellite Data Extraction (Google Earth Engine)**
 2. **Local Analytical Pipeline (EcoScepter Streamlit App)**
-
+3. **This is a analytical project**
 The workflow is intentionally simple:
 
 ```
