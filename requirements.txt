@@ -1,0 +1,16 @@
+# UI and Dashboard
+streamlit
+
+# Data Math & Geospatial Processing
+numpy
+rasterio
+scipy
+pandas
+
+# Visualization & Image Handling
+matplotlib
+plotly
+Pillow
+
+# PDF Report Generation
+fpdf2
