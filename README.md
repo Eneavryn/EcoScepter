@@ -2,7 +2,7 @@
 
 Hey there! Welcome to **EcoScepter**.
 
-Before you look at the code, I want to be super honest with you about how this was made. This whole project was totally **vibe-coded**. I didn't make a big plan or write strict tests. Instead, I just worked with AI to quickly test one main idea:
+Before you look at the code, I want to be super honest with you about how this was made. This whole project was heavily **vibe-coded**. I didn't make a big plan or write strict tests. Instead, I just worked with AI to quickly test one main idea and soon it became a big and interesting project. the underlying idea is entirely my approach:
 
 > **Can we accurately check plant health over time using satellite pictures?**
 
